@@ -95,6 +95,9 @@ pub struct Session {
     /// The links that come from work in another worktree, with that worktree's path.
     #[serde(default)]
     pub worked_in: Vec<WorkedIn>,
+    /// When the user hid the session (`d` in Sessions); see [`Session::is_hidden`].
+    #[serde(default)]
+    pub hidden_at: Option<i64>,
 }
 
 impl Session {
@@ -110,7 +113,52 @@ impl Session {
     }
 
     /// Activity within the last 5 minutes and not ended (spec 4.4 `session-live`).
+    /// Hidden by the user and not active since: activity after `hidden_at` (the session was
+    /// resumed) shows it again without touching the stored value.
+    pub fn is_hidden(&self) -> bool {
+        self.hidden_at.is_some_and(|h| {
+            self.last_activity_at
+                .or(self.started_at)
+                .is_none_or(|t| t <= h)
+        })
+    }
+
     pub fn is_live(&self, now: i64) -> bool {
         self.ended_at.is_none() && self.last_activity_at.is_some_and(|t| now - t <= 300)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hidden_until_new_activity() {
+        let mut s = Session {
+            id: "s".into(),
+            cwd: None,
+            transcript_path: None,
+            title: None,
+            started_at: Some(100),
+            last_activity_at: Some(200),
+            ended_at: None,
+            end_reason: None,
+            user_turns: 1,
+            branches: vec![],
+            files_touched: vec![],
+            explicit_todos: vec![],
+            summary_status: SummaryStatus::None,
+            summary: None,
+            summarized_at: None,
+            links: vec![],
+            worked_in: vec![],
+            hidden_at: None,
+        };
+        assert!(!s.is_hidden());
+        s.hidden_at = Some(200);
+        assert!(s.is_hidden());
+        // Resumed after it was hidden: listed again.
+        s.last_activity_at = Some(201);
+        assert!(!s.is_hidden());
     }
 }

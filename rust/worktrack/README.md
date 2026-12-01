@@ -150,6 +150,7 @@ The full list is in section 9.6 of the spec and behind `?` in the app.
 | Todos: `Enter`                | go to the todo's session: the one it was created from, else the latest on its branch             |
 | Todos: `O`                    | open the whole todo file in the editor                                                           |
 | Sessions: `c`, `s`            | copy `cd … && claude --resume …`, summarize again                                                |
+| Sessions: `d`, `H`            | hide a session from worktrack (it returns once resumed) / list hidden ones; `d` on one shows it  |
 | Work / Sessions: `C`          | open the session in Zellij (experimental, see below); on Work the item's latest session          |
 | Work / Sessions: `t`          | New todo dialog: link shown, `Tab` priority, `↑↓` + `Enter` takes a session suggestion           |
 | New todo: `Enter`, `Ctrl-s`   | add and close, add and keep open for the next one (also `Alt-Enter` where the terminal sends it) |

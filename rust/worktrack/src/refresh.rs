@@ -158,6 +158,11 @@ pub enum Command {
     Resummarize {
         session_id: String,
     },
+    /// Hide a session from worktrack (Work links, Sessions list, rules, summary), or show it.
+    SetSessionHidden {
+        session_id: String,
+        hidden: bool,
+    },
     /// Shift/recompute the summary window.
     Summary {
         since: chrono::NaiveDate,
@@ -734,9 +739,18 @@ impl Engine {
     // -----------------------------------------------------------------------------------------
     // local reload
 
+    /// Sessions the user has not hidden: the ones Work, rules and the summary see.
+    fn visible_sessions(&self) -> Vec<Session> {
+        self.sessions
+            .iter()
+            .filter(|s| !s.is_hidden())
+            .cloned()
+            .collect()
+    }
+
     fn session_infos(&self, now: i64) -> HashMap<ItemKey, SessionInfo> {
         let mut out: HashMap<ItemKey, SessionInfo> = HashMap::new();
-        for s in &self.sessions {
+        for s in self.sessions.iter().filter(|s| !s.is_hidden()) {
             for l in &s.links {
                 let e = out
                     .entry((l.repo_id.clone(), l.branch.clone()))
@@ -940,7 +954,7 @@ impl Engine {
             return;
         }
         let items = self.items.clone();
-        let sessions = self.sessions.clone();
+        let sessions = self.visible_sessions();
         let todos = self.todos.clone();
         let cfg = Arc::clone(&self.cfg);
         let names: HashMap<RepoId, String> = self
@@ -1231,6 +1245,23 @@ impl Engine {
             Command::RemoveWorktree { repo_id, branch } => {
                 self.remove_worktree(&repo_id, &branch).await;
             }
+            Command::SetSessionHidden { session_id, hidden } => {
+                let id = session_id.clone();
+                match self
+                    .writer
+                    .write(move |c| ingest::set_hidden(c, &id, hidden, store::now()))
+                    .await
+                {
+                    Ok(true) => {
+                        self.reload_sessions().await;
+                        self.assemble_and_persist(now).await;
+                        self.emit(AppEvent::WorkItemsUpdated(self.items.clone()));
+                        self.emit_summary().await;
+                    }
+                    Ok(false) => self.status("that session is no longer known"),
+                    Err(e) => self.set_error("database", format!("hide session: {e}")),
+                }
+            }
             Command::Resummarize { session_id } => {
                 let Some(pool) = self.pool.clone() else {
                     self.status("the summarizer is off (--offline or sessions.summarize = false)");
@@ -1386,11 +1417,12 @@ impl Engine {
                 ))
             })
             .await?;
+        let sessions = self.visible_sessions();
         let s = summary::build(
             &summary::SummaryInput {
                 items: &self.items,
                 todos: &self.todos,
-                sessions: &self.sessions,
+                sessions: &sessions,
                 events: &events,
                 unresolved: &unresolved,
             },

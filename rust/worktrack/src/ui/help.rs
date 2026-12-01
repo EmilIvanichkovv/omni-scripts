@@ -93,6 +93,11 @@ pub const KEYS: &[(&str, &[(&str, &str)])] = &[
             ),
             ("t", "new todo dialog, linked to its branch"),
             ("s", "re-summarize"),
+            (
+                "d",
+                "hide from worktrack (confirm) / show a hidden one again",
+            ),
+            ("H", "list hidden sessions too"),
             ("Enter", "jump to linked work item"),
         ],
     ),

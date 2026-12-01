@@ -22,6 +22,7 @@ const BRANCH_MIN: usize = 10;
 const BRANCH_MAX: usize = 32;
 const REPO_MAX: usize = 16;
 const FAILED_SUFFIX: &str = " · summary failed";
+const HIDDEN_SUFFIX: &str = " · hidden";
 const NO_BRANCH: &str = "(no branch)";
 
 /// Column widths of the session rows, sized from the visible content.
@@ -130,12 +131,17 @@ fn session_line(app: &App, s: &Session, cols: Columns) -> Line<'static> {
     spans.push(Span::styled(fit(&branch, cols.branch), branch_style));
     spans.push(Span::raw("  "));
     let title = clean(&app.session_title(s));
-    let failed = s.summary_status == SummaryStatus::Failed && !live;
-    if failed && str_width(&title) + str_width(FAILED_SUFFIX) <= cols.title {
-        let pad = cols.title - str_width(&title) - str_width(FAILED_SUFFIX);
+    let hidden = s.is_hidden();
+    let suffix = if hidden {
+        Some(HIDDEN_SUFFIX)
+    } else {
+        (s.summary_status == SummaryStatus::Failed && !live).then_some(FAILED_SUFFIX)
+    };
+    if let Some(suffix) = suffix.filter(|x| str_width(&title) + str_width(x) <= cols.title) {
+        let pad = cols.title - str_width(&title) - str_width(suffix);
         spans.push(Span::raw(title));
         spans.push(Span::styled(
-            format!("{FAILED_SUFFIX}{}", " ".repeat(pad)),
+            format!("{suffix}{}", " ".repeat(pad)),
             theme::muted(),
         ));
     } else {
@@ -148,7 +154,23 @@ fn session_line(app: &App, s: &Session, cols: Columns) -> Line<'static> {
             theme::muted(),
         ));
     }
+    if hidden {
+        // Hidden sessions (listed with `H`) read as muted throughout.
+        for sp in &mut spans {
+            sp.style = sp.style.patch(theme::muted());
+        }
+    }
     Line::from(spans)
+}
+
+/// List pane count: `N sessions`, plus how many are hidden while `H` is off.
+fn count_label(app: &App, shown: usize) -> String {
+    let hidden = app.sessions.iter().filter(|s| s.is_hidden()).count();
+    if hidden > 0 && !app.show_hidden_sessions {
+        format!("{shown} sessions · {hidden} hidden (H)")
+    } else {
+        format!("{shown} sessions")
+    }
 }
 
 /// `HH:MM` of `t` in the app's time zone.
@@ -187,13 +209,15 @@ pub fn draw_list(frame: &mut Frame, app: &App, area: Rect) {
         app,
         area,
         Line::from(title),
-        format!("{} sessions", visible.len()),
+        count_label(app, visible.len()),
         None,
     );
     if visible.is_empty() {
         let msg = if app.sessions.is_empty() {
             "No Claude Code sessions yet. Run `worktrack hook install --apply`, or start \
              `claude` in a tracked repo."
+        } else if app.query(Tab::Sessions).trim().is_empty() {
+            "Every session is hidden. H lists hidden sessions."
         } else {
             "No session matches the search. Esc clears it."
         };
@@ -477,6 +501,15 @@ pub fn session_details(app: &App, s: &Session) -> Vec<Line<'static>> {
         when.push(Span::styled(" · ended", theme::muted()));
     }
     lines.push(field("When", when));
+    if s.is_hidden() {
+        lines.push(field(
+            "Hidden",
+            vec![
+                Span::raw(when_range(app, s.hidden_at, None)),
+                Span::styled(" · d shows it again; resuming it does too", theme::muted()),
+            ],
+        ));
+    }
     lines.push(field("Branch", branch_move(app, s)));
     for (i, row) in worked_in(app, s).into_iter().enumerate() {
         lines.push(if i == 0 {

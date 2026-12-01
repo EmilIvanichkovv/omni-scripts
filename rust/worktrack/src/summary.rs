@@ -805,6 +805,7 @@ mod tests {
                 branch: "feature/retry".into(),
             }],
             worked_in: vec![],
+            hidden_at: None,
         }];
         let input = SummaryInput {
             items: &items,
@@ -874,6 +875,7 @@ mod tests {
             summarized_at: None,
             links: vec![],
             worked_in: vec![],
+            hidden_at: None,
         }];
         let unresolved = vec![UnresolvedChoice {
             rule: "pr_declined".into(),

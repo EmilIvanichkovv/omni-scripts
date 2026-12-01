@@ -770,7 +770,11 @@ fn footer_hints(app: &App) -> Vec<Vec<Span<'static>>> {
             if app.zellij_enabled {
                 g.push(key_hint("C", "zellij"));
             }
-            g.extend([key_hint("s", "resummarize"), key_hint("/", "search")]);
+            g.extend([
+                key_hint("d", "hide"),
+                key_hint("s", "resummarize"),
+                key_hint("/", "search"),
+            ]);
             g
         }
         Tab::Summary => vec![

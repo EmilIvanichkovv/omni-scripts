@@ -1480,6 +1480,7 @@ mod tests {
                 branch: "feature/y".into(),
             }],
             worked_in: vec![],
+            hidden_at: None,
         }
     }
 

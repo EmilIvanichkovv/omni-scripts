@@ -90,6 +90,20 @@ pub fn confirm_lines(c: &Confirm) -> (&'static str, Vec<Line<'static>>) {
                 Span::raw(" done?"),
             ])],
         ),
+        Confirm::HideSession { title, .. } => (
+            "Hide session",
+            vec![
+                Line::from(vec![
+                    Span::raw("Hide "),
+                    Span::styled(format!("“{}”", clean(title)), theme::bold()),
+                    Span::raw(" from worktrack?"),
+                ]),
+                Line::from(Span::styled(
+                    "Its transcript stays; claude --resume still works. H lists hidden sessions.",
+                    theme::muted(),
+                )),
+            ],
+        ),
         Confirm::AcceptAll { count } => (
             "Accept all",
             vec![Line::from(format!(

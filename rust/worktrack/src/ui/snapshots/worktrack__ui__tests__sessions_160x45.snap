@@ -46,4 +46,4 @@ expression: text
 │                                                                                              ││                                                              │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────╯╰──────────────────────────────────────────────────────────────╯
 
- c resume · t new todo · enter work item · C zellij · s resummarize · / search · ? help · q quit
+ c resume · t new todo · enter work item · C zellij · d hide · s resummarize · / search · ? help · q quit

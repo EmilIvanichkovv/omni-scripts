@@ -1127,3 +1127,19 @@ fn todos_at_the_smallest_and_compact_box_sizes() {
     insta::assert_snapshot!("todos_60x24", screen(&app, 60, 24));
     insta::assert_snapshot!("todos_44x24", screen(&app, 44, 24));
 }
+
+#[test]
+fn hidden_sessions_are_counted_then_listed_with_h() {
+    let mut app = sample::app();
+    keys(&mut app, "3");
+    let s = app.sessions.iter_mut().find(|s| s.id == "s-sso").unwrap();
+    s.hidden_at = s.last_activity_at;
+    let off = screen(&app, 160, 45);
+    assert!(off.contains("1 hidden (H)"), "{off}");
+    assert!(!off.contains("Fix SAML redirect"), "{off}");
+
+    keys(&mut app, "H");
+    let on = screen(&app, 160, 45);
+    assert!(on.contains("Fix SAML redirect · hidden"), "{on}");
+    assert!(!on.contains("hidden (H)"), "{on}");
+}

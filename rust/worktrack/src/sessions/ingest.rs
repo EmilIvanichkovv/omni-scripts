@@ -818,7 +818,7 @@ pub fn mark_idle_ended(conn: &Connection, now: i64) -> Result<usize> {
 
 const SESSION_COLUMNS: &str = "id, cwd, transcript_path, title, started_at, last_activity_at,
     ended_at, end_reason, user_turns, branches, files_touched, explicit_todos, summary_status,
-    summary, summarized_at";
+    summary, summarized_at, hidden_at";
 
 fn session_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Session> {
     let summary: Option<String> = r.get(13)?;
@@ -840,7 +840,17 @@ fn session_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Session> {
         summarized_at: r.get(14)?,
         links: Vec::new(),
         worked_in: Vec::new(),
+        hidden_at: r.get(15)?,
     })
+}
+
+/// Hide a session from worktrack (`hidden = true`, at `now`) or show it again.
+pub fn set_hidden(conn: &Connection, id: &str, hidden: bool, now: i64) -> Result<bool> {
+    let n = conn.execute(
+        "UPDATE sessions SET hidden_at = ?2 WHERE id = ?1",
+        params![id, hidden.then_some(now)],
+    )?;
+    Ok(n > 0)
 }
 
 /// All sessions with their links, newest activity first.
@@ -1022,6 +1032,39 @@ mod tests {
             |r| r.get(0),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn hidden_survives_rescans_until_new_activity() {
+        let (_d, projects, summ, conn) = setup();
+        let wts = vec![wt("/home/dev/work/upload-svc", "repo1", Some("main"))];
+        let text = std::fs::read_to_string(fixture("basic.jsonl")).unwrap();
+        let lines: Vec<&str> = text.split_inclusive('\n').collect();
+        let path = projects
+            .join("-home-dev-work-upload-svc")
+            .join(format!("{BASIC_ID}.jsonl"));
+        append(&path, lines[..10].concat().as_bytes());
+        scan(&conn, &projects, &summ, &wts).unwrap();
+        let before = load_session(&conn, BASIC_ID).unwrap().unwrap();
+
+        assert!(set_hidden(&conn, BASIC_ID, true, before.last_activity_at.unwrap()).unwrap());
+        assert!(!set_hidden(&conn, "unknown", true, 0).unwrap());
+        scan(&conn, &projects, &summ, &wts).unwrap();
+        assert!(load_session(&conn, BASIC_ID).unwrap().unwrap().is_hidden());
+
+        // The session was resumed: newer activity lists it again, hidden_at is kept.
+        append(&path, lines[10..].concat().as_bytes());
+        scan(&conn, &projects, &summ, &wts).unwrap();
+        let after = load_session(&conn, BASIC_ID).unwrap().unwrap();
+        assert!(after.last_activity_at > before.last_activity_at);
+        assert_eq!(after.hidden_at, before.last_activity_at);
+        assert!(!after.is_hidden());
+
+        set_hidden(&conn, BASIC_ID, false, 0).unwrap();
+        assert_eq!(
+            load_session(&conn, BASIC_ID).unwrap().unwrap().hidden_at,
+            None
+        );
     }
 
     #[test]

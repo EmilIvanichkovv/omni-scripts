@@ -551,6 +551,7 @@ mod tests {
                 })
                 .collect(),
             worked_in: vec![],
+            hidden_at: None,
         }
     }
 

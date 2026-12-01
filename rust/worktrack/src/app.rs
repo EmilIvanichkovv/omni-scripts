@@ -403,6 +403,11 @@ pub enum Confirm {
         id: String,
         title: String,
     },
+    /// `d` on a session: hide it from worktrack (Enter or `y`).
+    HideSession {
+        id: String,
+        title: String,
+    },
     AcceptAll {
         count: usize,
     },
@@ -617,6 +622,8 @@ pub struct App {
     pub todo_filter: TodoFilter,
     pub summary_section: SummarySection,
     pub todo_grouped: bool,
+    /// `H` in Sessions: list hidden sessions too (dimmed, marked `hidden`).
+    pub show_hidden_sessions: bool,
     /// Keys ([`GroupHeader::key`]) of the collapsed groups of each tab's list. Kept across
     /// data refreshes; ignored while the tab has a search.
     pub collapsed: [HashSet<String>; 5],
@@ -789,6 +796,7 @@ impl App {
             overlay_scroll: 0,
             feedback: RenderFeedback::default(),
             esc_quit_armed_at: None,
+            show_hidden_sessions: false,
         }
     }
 
@@ -907,7 +915,7 @@ impl App {
     // Derived lists
     // ------------------------------------------------------------------
 
-    fn query(&self, tab: Tab) -> &str {
+    pub fn query(&self, tab: Tab) -> &str {
         &self.search[tab.index()]
     }
 
@@ -1154,21 +1162,22 @@ impl App {
         self.todos.get(self.selected_item(Tab::Todos)?)
     }
 
-    /// Sessions passing the search, newest first.
+    /// Sessions passing the search, newest first. Hidden ones only while `H` shows them.
     pub fn visible_sessions(&self) -> Vec<usize> {
         let q = self.query(Tab::Sessions).trim().to_lowercase();
         let mut out: Vec<usize> = (0..self.sessions.len())
             .filter(|&i| {
                 let s = &self.sessions[i];
-                q.split_whitespace().all(|w| {
-                    s.id.to_lowercase().contains(w)
-                        || self.session_title(s).to_lowercase().contains(w)
-                        || s.branches.iter().any(|b| b.to_lowercase().contains(w))
-                        || s.cwd.as_deref().unwrap_or("").to_lowercase().contains(w)
-                        || self
-                            .session_repo_name(s)
-                            .is_some_and(|r| r.to_lowercase().contains(w))
-                })
+                (self.show_hidden_sessions || !s.is_hidden())
+                    && q.split_whitespace().all(|w| {
+                        s.id.to_lowercase().contains(w)
+                            || self.session_title(s).to_lowercase().contains(w)
+                            || s.branches.iter().any(|b| b.to_lowercase().contains(w))
+                            || s.cwd.as_deref().unwrap_or("").to_lowercase().contains(w)
+                            || self
+                                .session_repo_name(s)
+                                .is_some_and(|r| r.to_lowercase().contains(w))
+                    })
             })
             .collect();
         out.sort_by(|&a, &b| {
@@ -1280,9 +1289,10 @@ impl App {
             .sessions
             .iter()
             .filter(|s| {
-                s.links
-                    .iter()
-                    .any(|l| l.repo_id == item.repo_id && l.branch == item.branch)
+                !s.is_hidden()
+                    && s.links
+                        .iter()
+                        .any(|l| l.repo_id == item.repo_id && l.branch == item.branch)
             })
             .collect();
         out.sort_by_key(|s| std::cmp::Reverse(s.last_activity_at.or(s.started_at)));
@@ -1480,6 +1490,19 @@ impl App {
                 .iter()
                 .find(|t| t.id.is_none() && t.title == title),
         }
+    }
+
+    /// Mark a session hidden / shown right away; the engine's reload confirms it.
+    fn set_session_hidden(&mut self, id: &str, hidden: bool) {
+        let now = self.now_ts();
+        if let Some(s) = self.sessions.iter_mut().find(|s| s.id == id) {
+            // Not earlier than its last activity, so it counts as hidden at once.
+            s.hidden_at = hidden.then(|| now.max(s.last_activity_at.unwrap_or(now)));
+        }
+        // The hidden row is gone: the cursor stays where it was, on the next row.
+        let idx = Tab::Sessions.index();
+        let count = self.row_count(Tab::Sessions);
+        self.cursor[idx] = self.cursor[idx].min(count.saturating_sub(1));
     }
 
     pub fn find_session(&self, id: &str) -> Option<&Session> {
@@ -2543,12 +2566,38 @@ impl App {
     }
 
     fn sessions_key(&mut self, key: KeyEvent) -> Option<Vec<Effect>> {
-        if matches!(key.code, KeyCode::Char('c' | 'C' | 's' | 't'))
+        if matches!(key.code, KeyCode::Char('c' | 'C' | 's' | 't' | 'd'))
             && self.selected_session().is_none()
         {
             return self.needs_item();
         }
         match key.code {
+            KeyCode::Char('d') => {
+                let s = self.selected_session()?;
+                let (id, title) = (s.id.clone(), self.session_title(s));
+                if s.is_hidden() {
+                    self.set_session_hidden(&id, false);
+                    self.set_status("session shown again");
+                    return Some(vec![Effect::Command(Command::SetSessionHidden {
+                        session_id: id,
+                        hidden: false,
+                    })]);
+                }
+                self.open_overlay(Overlay::Confirm(Confirm::HideSession { id, title }));
+                Some(Vec::new())
+            }
+            KeyCode::Char('H') => {
+                let key = self.selected_key(Tab::Sessions);
+                self.show_hidden_sessions = !self.show_hidden_sessions;
+                self.reselect(Tab::Sessions, key);
+                let n = self.sessions.iter().filter(|s| s.is_hidden()).count();
+                self.set_status(if self.show_hidden_sessions {
+                    format!("showing {n} hidden sessions (d shows one again)")
+                } else {
+                    "hidden sessions are not listed".to_string()
+                });
+                Some(Vec::new())
+            }
             KeyCode::Char('t') => {
                 let s = self.selected_session()?.clone();
                 let link = self.session_link_ref(&s);
@@ -2635,6 +2684,9 @@ impl App {
         self.switch_tab(Tab::Sessions);
         if let Some(s) = self.find_session(&id) {
             let day = day_key(self.session_day(s));
+            if s.is_hidden() {
+                self.show_hidden_sessions = true;
+            }
             self.collapsed[Tab::Sessions.index()].remove(&day);
         }
         if !self.has_key(Tab::Sessions, &id) {
@@ -3019,6 +3071,18 @@ impl App {
                         ..Default::default()
                     },
                 })
+            }
+            Confirm::HideSession { id, .. } => {
+                self.set_session_hidden(&id, true);
+                self.set_status(if self.show_hidden_sessions {
+                    "session hidden (d shows it again)"
+                } else {
+                    "session hidden (H lists hidden sessions, d there shows one again)"
+                });
+                Command::SetSessionHidden {
+                    session_id: id,
+                    hidden: true,
+                }
             }
             Confirm::AcceptAll { .. } => Command::AcceptAll,
             Confirm::RejectAll { .. } => Command::RejectAll,
@@ -4056,6 +4120,62 @@ mod tests {
         app.handle_key(key(KeyCode::Enter));
         assert_eq!(app.tab, Tab::Todos);
         assert!(app.status.as_ref().unwrap().text.contains("no session"));
+    }
+
+    #[test]
+    fn d_hides_a_session_and_h_lists_it_again() {
+        let mut app = sample::app();
+        press(&mut app, "3");
+        select_session_row(&mut app, "s-sso");
+        let total = app.visible_sessions().len();
+
+        // d asks first; Enter hides it: off the list, the cursor on the next row.
+        assert!(press(&mut app, "d").is_empty());
+        assert!(matches!(
+            app.overlay,
+            Some(Overlay::Confirm(Confirm::HideSession { ref id, .. })) if id == "s-sso"
+        ));
+        let fx = app.handle_key(key(KeyCode::Enter));
+        assert!(matches!(
+            fx.as_slice(),
+            [Effect::Command(Command::SetSessionHidden { session_id, hidden: true })]
+                if session_id == "s-sso"
+        ));
+        assert!(app.find_session("s-sso").unwrap().is_hidden());
+        assert_eq!(app.visible_sessions().len(), total - 1);
+        assert!(app.selected_session().is_none_or(|s| s.id != "s-sso"));
+
+        // Not a session of its branch any more.
+        let item = app.work_item("r_auth", "feature/PROJ-118-sso").unwrap();
+        assert!(app.item_sessions(item).iter().all(|s| s.id != "s-sso"));
+
+        // H lists it; d there shows it again without asking.
+        press(&mut app, "H");
+        assert_eq!(app.visible_sessions().len(), total);
+        select_session_row(&mut app, "s-sso");
+        let fx = press(&mut app, "d");
+        assert!(app.overlay.is_none());
+        assert!(matches!(
+            fx.as_slice(),
+            [Effect::Command(Command::SetSessionHidden {
+                hidden: false,
+                ..
+            })]
+        ));
+        assert!(!app.find_session("s-sso").unwrap().is_hidden());
+        press(&mut app, "H");
+        assert_eq!(app.visible_sessions().len(), total);
+    }
+
+    #[test]
+    fn jumping_to_a_hidden_session_lists_hidden_sessions() {
+        let mut app = sample::app();
+        let s = app.sessions.iter_mut().find(|s| s.id == "s-sso").unwrap();
+        s.hidden_at = s.last_activity_at;
+        assert!(!app.show_hidden_sessions);
+        app.select_session("s-sso".into());
+        assert!(app.show_hidden_sessions);
+        assert_eq!(app.selected_session().unwrap().id, "s-sso");
     }
 
     #[test]

@@ -1299,6 +1299,20 @@ impl App {
         out
     }
 
+    /// The session `c` / `C` resume for an item: the newest one that ended up working on this
+    /// branch; else the newest with its own link to it (cwd / gitBranch); else the newest
+    /// linked only because it worked in this worktree from another one.
+    pub fn resume_session(&self, item: &WorkItem) -> Option<&Session> {
+        let sessions = self.item_sessions(item);
+        let on_item = |l: &SessionLink| l.repo_id == item.repo_id && l.branch == item.branch;
+        sessions
+            .iter()
+            .find(|s| working_link(s).is_some_and(on_item))
+            .or_else(|| sessions.iter().find(|s| s.own_links().any(on_item)))
+            .or_else(|| sessions.first())
+            .copied()
+    }
+
     pub fn item_todos(&self, item: &WorkItem) -> Vec<&Todo> {
         let link = item.link_ref();
         self.todos
@@ -1521,7 +1535,7 @@ impl App {
             return Some((s, TodoSessionKind::CreatedFrom));
         }
         let item = self.item_for_link(t.link.as_deref()?)?;
-        let latest = *self.item_sessions(item).first()?;
+        let latest = self.resume_session(item)?;
         Some((latest, TodoSessionKind::LatestOnBranch))
     }
 
@@ -2070,7 +2084,7 @@ impl App {
             }
             KeyCode::Char(k @ ('c' | 'C')) => {
                 let item = item?;
-                let latest = self.item_sessions(&item).first().map(|s| (*s).clone());
+                let latest = self.resume_session(&item).cloned();
                 match latest {
                     Some(s) if k == 'c' => Some(self.copy_resume(&s)),
                     Some(s) => Some(self.open_in_zellij(&s)),
@@ -4527,7 +4541,7 @@ mod tests {
     }
 
     #[test]
-    fn work_c_finds_a_session_that_worked_in_the_branch_worktree() {
+    fn work_c_prefers_sessions_on_the_branch_over_ones_that_worked_in_it() {
         let mut app = sample::app();
         // Started in another worktree on its own branch, edited files in the
         // spike/s3-multipart worktree: newer than the session started there.
@@ -4567,6 +4581,14 @@ mod tests {
             .map(|s| s.id.as_str())
             .collect();
         assert_eq!(ids, vec!["s-elsewhere", "s-failed"]);
+        // A session that ran on the branch wins over a newer one that only worked in its
+        // worktree: resuming that one would open the other branch.
+        match press(&mut app, "c").as_slice() {
+            [Effect::CopyToClipboard(cmd)] => assert!(cmd.ends_with("--resume s-failed"), "{cmd}"),
+            other => panic!("{other:?}"),
+        }
+        // With no session of its own, the branch falls back to the one that worked in it.
+        app.sessions.retain(|s| s.id != "s-failed");
         match press(&mut app, "c").as_slice() {
             [Effect::CopyToClipboard(cmd)] => assert_eq!(
                 cmd,
